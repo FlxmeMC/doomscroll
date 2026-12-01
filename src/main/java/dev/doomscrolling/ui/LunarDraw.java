@@ -25,14 +25,20 @@ public final class LunarDraw {
 		return System.nanoTime() / 1_000_000L;
 	}
 
-	public static void drawGlassCard(UiCanvas g, int x, int y, int w, int h, int bgArgb, boolean highlightBorder) {
-		g.fill(x + 2, y + 2, x + w + 2, y + h + 2, 0x3D000000);
+	public static void drawGlassCard(UiCanvas g, int x, int y, int w, int h, int bgArgb) {
+		drawGlassCard(g, x, y, w, h, bgArgb, 0);
+	}
+
+	/** highlightArgb 0 draws the normal border. */
+	public static void drawGlassCard(UiCanvas g, int x, int y, int w, int h, int bgArgb, int highlightArgb) {
+		boolean highlight = highlightArgb != 0;
+		g.fill(x + 2, y + h, x + w + 2, y + h + 2, 0x3D000000);
+		g.fill(x + w, y + 2, x + w + 2, y + h, 0x3D000000);
 		g.fill(x, y, x + w, y + h, bgArgb);
-		int topBorder = highlightBorder ? COLOR_YT_RED : COLOR_BORDER_SUBTLE;
-		g.fill(x, y, x + w, y + 1, topBorder);
-		g.fill(x, y + h - 1, x + w, y + h, highlightBorder ? COLOR_YT_RED : COLOR_BORDER_DARK);
-		g.fill(x, y + 1, x + 1, y + h - 1, highlightBorder ? COLOR_YT_RED : 0x18FFFFFF);
-		g.fill(x + w - 1, y + 1, x + w, y + h - 1, highlightBorder ? COLOR_YT_RED : 0x18FFFFFF);
+		g.fill(x, y, x + w, y + 1, highlight ? highlightArgb : COLOR_BORDER_SUBTLE);
+		g.fill(x, y + h - 1, x + w, y + h, highlight ? highlightArgb : COLOR_BORDER_DARK);
+		g.fill(x, y + 1, x + 1, y + h - 1, highlight ? highlightArgb : 0x18FFFFFF);
+		g.fill(x + w - 1, y + 1, x + w, y + h - 1, highlight ? highlightArgb : 0x18FFFFFF);
 	}
 
 	public static void drawProgressBar(
@@ -69,43 +75,52 @@ public final class LunarDraw {
 		}
 	}
 
-	public static void drawMarqueeText(
-			UiCanvas g,
-			Font font,
-			String text,
-			int x,
-			int y,
-			int maxWidth,
-			int color,
-			boolean shadow
-	) {
-		if (text == null || text.isEmpty() || maxWidth <= 4) {
-			return;
-		}
-		int textW = font.width(text);
-		if (textW <= maxWidth) {
-			g.drawText(font, text, x, y, color, shadow);
-			return;
+	/** Scrolls text that does not fit, starting from the left whenever the text changes. */
+	public static final class Marquee {
+
+		private static final long HOLD_MS = 1600L;
+		private static final long FORWARD_MS_PER_PX = 28L;
+		private static final long BACK_MS_PER_PX = 9L;
+
+		private String text = "";
+		private int textWidth;
+		private long startedAtMs;
+
+		public void draw(UiCanvas g, Font font, String newText, int x, int y, int maxWidth, int color) {
+			if (newText == null || newText.isEmpty() || maxWidth <= 4) {
+				return;
+			}
+			if (!newText.equals(text)) {
+				text = newText;
+				textWidth = font.width(newText);
+				startedAtMs = nowMs();
+			}
+			if (textWidth <= maxWidth) {
+				g.drawText(font, text, x, y, color, false);
+				return;
+			}
+			g.enableScissor(x, y - 1, x + maxWidth, y + font.lineHeight + 1);
+			g.drawText(font, text, x - offset(textWidth - maxWidth + 6), y, color, false);
+			g.disableScissor();
 		}
 
-		int overflow = textW - maxWidth + 6;
-		long cycleMs = 4200L + overflow * 35L;
-		long phase = nowMs() % cycleMs;
-		int offsetPx;
-		if (phase < 1400L) {
-			offsetPx = 0;
-		} else if (phase < 1400L + overflow * 25L) {
-			offsetPx = (int) ((phase - 1400L) / 25L);
-		} else if (phase < 2800L + overflow * 25L) {
-			offsetPx = overflow;
-		} else {
-			long backElapsed = phase - (2800L + overflow * 25L);
-			offsetPx = Math.max(0, overflow - (int) (backElapsed / 10L));
+		private int offset(int overflow) {
+			long forward = overflow * FORWARD_MS_PER_PX;
+			long back = overflow * BACK_MS_PER_PX;
+			long phase = (nowMs() - startedAtMs) % (2 * HOLD_MS + forward + back);
+			if (phase < HOLD_MS) {
+				return 0;
+			}
+			phase -= HOLD_MS;
+			if (phase < forward) {
+				return (int) (phase / FORWARD_MS_PER_PX);
+			}
+			phase -= forward;
+			if (phase < HOLD_MS) {
+				return overflow;
+			}
+			return Math.max(0, overflow - (int) ((phase - HOLD_MS) / BACK_MS_PER_PX));
 		}
-
-		g.enableScissor(x, y - 1, x + maxWidth, y + font.lineHeight + 1);
-		g.drawText(font, text, x - offsetPx, y, color, shadow);
-		g.disableScissor();
 	}
 
 	public static void drawOverlayIconButton(UiCanvas g, int x, int y, int size, boolean hovered, boolean active, int accentArgb) {
@@ -226,6 +241,15 @@ public final class LunarDraw {
 		g.fill(cx - 3, cy + 1, cx + 1, cy + 2, color);
 	}
 
+	public static void drawCloseIcon(UiCanvas g, int cx, int cy, int color) {
+		for (int i = -3; i <= 3; i++) {
+			g.fill(cx + i, cy + i, cx + i + 1, cy + i + 1, color);
+			if (i != 0) {
+				g.fill(cx + i, cy - i, cx + i + 1, cy - i + 1, color);
+			}
+		}
+	}
+
 	public static void drawLunarButton(
 			UiCanvas g,
 			Font font,
@@ -236,11 +260,14 @@ public final class LunarDraw {
 			String label,
 			boolean hovered,
 			boolean active,
+			boolean enabled,
 			int accentArgb
 	) {
-		int bg = active ? withAlpha(accentArgb, 0x3D) : (hovered ? COLOR_SURFACE_HOVER : COLOR_SURFACE_ELEVATED);
+		hovered &= enabled;
+		active &= enabled;
+		int bg = active ? withAlpha(accentArgb, hovered ? 0x5A : 0x3D) : (hovered ? COLOR_SURFACE_HOVER : COLOR_SURFACE_ELEVATED);
 		int border = active ? accentArgb : (hovered ? 0x55FFFFFF : COLOR_BORDER_SUBTLE);
-		int textColor = active ? COLOR_TEXT_PRIMARY : (hovered ? COLOR_TEXT_PRIMARY : 0xFFD4D4D4);
+		int textColor = active ? COLOR_TEXT_PRIMARY : (hovered ? COLOR_TEXT_PRIMARY : (enabled ? 0xFFD4D4D4 : COLOR_TEXT_MUTED));
 
 		g.fill(x, y, x + w, y + h, bg);
 		g.fill(x, y, x + w, y + 1, border);
@@ -249,7 +276,12 @@ public final class LunarDraw {
 		g.fill(x + w - 1, y, x + w, y + h, border);
 
 		int textY = y + (h - font.lineHeight) / 2 + 1;
-		g.drawCenteredText(font, label, x + w / 2, textY, textColor);
+		g.drawCenteredText(font, fit(font, label, w - 4), x + w / 2, textY, textColor);
+	}
+
+	/** The text itself when it fits, otherwise shortened with dots. */
+	public static String fit(Font font, String text, int maxWidth) {
+		return font.width(text) <= maxWidth ? text : CommentsLayout.ellipsize(text, maxWidth, font::width);
 	}
 
 	public static int withAlpha(int argb, int alpha) {

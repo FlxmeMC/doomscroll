@@ -10,8 +10,6 @@ public final class ActionFeedbackOverlay {
 		PAUSE(560L),
 		LIKE(760L),
 		UNLIKE(520L),
-		NEXT(460L),
-		PREV(460L),
 		MUTE(560L),
 		UNMUTE(560L),
 		AUTOSCROLL_ON(600L),
@@ -42,8 +40,6 @@ public final class ActionFeedbackOverlay {
 	private static Object texPause;
 	private static Object texHeart;
 	private static Object texHeartOutline;
-	private static Object texChevronDown;
-	private static Object texChevronUp;
 	private static Object texVolumeOn;
 	private static Object texVolumeMuted;
 	private static Object texAutoOn;
@@ -51,12 +47,19 @@ public final class ActionFeedbackOverlay {
 	private static Object texCaptionsOn;
 	private static Object texCaptionsOff;
 
-	private volatile FeedbackType activeType = null;
-	private volatile long startedAtMs = 0L;
+	private record Active(FeedbackType type, long startedAtMs) {
+	}
 
+	private volatile Active active = null;
+
+	/** Any thread. */
 	public void trigger(FeedbackType type) {
-		this.activeType = type;
-		this.startedAtMs = LunarDraw.nowMs();
+		this.active = new Active(type, LunarDraw.nowMs());
+	}
+
+	public boolean isShowing(FeedbackType type) {
+		Active current = active;
+		return current != null && current.type == type && LunarDraw.nowMs() - current.startedAtMs < 900L;
 	}
 
 	public void renderLoadingEmblem(UiCanvas g, float cx, float cy, float size, int accentArgb, float alpha) {
@@ -69,13 +72,13 @@ public final class ActionFeedbackOverlay {
 	}
 
 	public void render(UiCanvas g, int centerX, int centerY, int maxDiameter, int accentArgb) {
-		FeedbackType type = this.activeType;
-		if (type == null) {
+		Active current = this.active;
+		if (current == null) {
 			return;
 		}
-		long elapsed = LunarDraw.nowMs() - startedAtMs;
+		FeedbackType type = current.type;
+		long elapsed = LunarDraw.nowMs() - current.startedAtMs;
 		if (elapsed < 0L || elapsed >= type.durationMs) {
-			this.activeType = null;
 			return;
 		}
 
@@ -88,7 +91,6 @@ public final class ActionFeedbackOverlay {
 		}
 
 		float scale = computeScale(type, t);
-		float offsetY = computeOffsetY(type, t);
 		int baseSize = Math.max(22, Math.min(36, maxDiameter));
 
 		Object iconTex;
@@ -115,16 +117,6 @@ public final class ActionFeedbackOverlay {
 				iconTex = texHeartOutline;
 				iconColor = 0x00E8E8E8;
 				iconRatio = 0.86f;
-			}
-			case NEXT -> {
-				iconTex = texChevronDown;
-				iconColor = 0x00FFFFFF;
-				iconRatio = 0.82f;
-			}
-			case PREV -> {
-				iconTex = texChevronUp;
-				iconColor = 0x00FFFFFF;
-				iconRatio = 0.82f;
 			}
 			case MUTE -> {
 				iconTex = texVolumeMuted;
@@ -162,8 +154,8 @@ public final class ActionFeedbackOverlay {
 		}
 
 		float drawSize = baseSize * iconRatio * scale;
-		g.blitCenteredScaled(iconTex, centerX, centerY + offsetY + 1.5f, drawSize * 1.06f, withAlpha(0x00000000, alpha * 0.55f));
-		g.blitCenteredScaled(iconTex, centerX, centerY + offsetY, drawSize, withAlpha(iconColor, alpha));
+		g.blitCenteredScaled(iconTex, centerX, centerY + 1.5f, drawSize * 1.06f, withAlpha(0x00000000, alpha * 0.55f));
+		g.blitCenteredScaled(iconTex, centerX, centerY, drawSize, withAlpha(iconColor, alpha));
 
 		if (type == FeedbackType.LIKE) {
 			float sizeScale = baseSize / 38.0f;
@@ -221,17 +213,6 @@ public final class ActionFeedbackOverlay {
 		return 1.02f + 0.14f * k;
 	}
 
-	private static float computeOffsetY(FeedbackType type, float t) {
-		float ease = easeOutCubic(t);
-		if (type == FeedbackType.NEXT) {
-			return -4.0f + 12.0f * ease;
-		}
-		if (type == FeedbackType.PREV) {
-			return 4.0f - 12.0f * ease;
-		}
-		return 0.0f;
-	}
-
 	private static float easeOutCubic(float x) {
 		float inv = 1.0f - x;
 		return 1.0f - inv * inv * inv;
@@ -257,8 +238,6 @@ public final class ActionFeedbackOverlay {
 		texPause = registerSdfIcon("feedback_pause", ActionFeedbackOverlay::sdPauseBars);
 		texHeart = registerSdfIcon("feedback_heart", ActionFeedbackOverlay::sdHeart);
 		texHeartOutline = registerSdfIcon("feedback_heart_outline", (x, y) -> Math.abs(sdHeart(x, y)) - 0.075f);
-		texChevronDown = registerSdfIcon("feedback_chevron_down", (x, y) -> sdChevron(x, y, true));
-		texChevronUp = registerSdfIcon("feedback_chevron_up", (x, y) -> sdChevron(x, y, false));
 		texVolumeOn = registerSdfIcon("feedback_volume_on", (x, y) -> sdSpeaker(x, y, false));
 		texVolumeMuted = registerSdfIcon("feedback_volume_muted", (x, y) -> sdSpeaker(x, y, true));
 		texAutoOn = registerSdfIcon("feedback_auto_on", (x, y) -> sdAutoLoop(x, y, false));
@@ -369,13 +348,6 @@ public final class ActionFeedbackOverlay {
 		float dy2 = py - m;
 		float d2 = dx2 * dx2 + dy2 * dy2;
 		return (float) (Math.sqrt(Math.min(d1, d2)) * Math.signum(px - py));
-	}
-
-	private static float sdChevron(float x, float y, boolean down) {
-		float sy = down ? y : -y;
-		float left = sdSegment(x, sy, -0.50f, -0.20f, 0.0f, 0.30f, 0.12f);
-		float right = sdSegment(x, sy, 0.0f, 0.30f, 0.50f, -0.20f, 0.12f);
-		return Math.min(left, right);
 	}
 
 	private static float sdSpeaker(float x, float y, boolean muted) {

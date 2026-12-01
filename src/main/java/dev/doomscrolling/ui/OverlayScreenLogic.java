@@ -1,12 +1,14 @@
 package dev.doomscrolling.ui;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import de.keksuccino.rinku.RinkuBrowser;
 import dev.doomscrolling.browser.ShortsBrowserController;
-import dev.doomscrolling.browser.ShortsState;
 import dev.doomscrolling.config.DoomscrollingConfig;
+import dev.doomscrolling.config.DoomscrollingConfig.FeedPlatform;
 import dev.doomscrolling.platform.McPlatform;
 import dev.doomscrolling.platform.UiCanvas;
+import dev.doomscrolling.ui.CommentsLayout.EditorPanel;
+import dev.doomscrolling.ui.CommentsLayout.Rect;
+import dev.doomscrolling.web.WebEngine;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
@@ -14,12 +16,14 @@ import net.minecraft.client.gui.screens.Screen;
 import java.util.ArrayList;
 import java.util.List;
 
+/** The editor: move and resize the HUD and change every setting. */
 public final class OverlayScreenLogic {
 
-	private record ClickArea(int x, int y, int w, int h, Runnable action, String label, boolean active) {
-		boolean contains(double mx, double my) {
-			return mx >= x && mx < x + w && my >= y && my < y + h;
-		}
+	private static final int ROWS = 8;
+	private static final long CONFIRM_MS = 6_000L;
+	private static final String DEFAULT_HINT = "Drag to move, edges to resize";
+
+	private record Control(Rect area, Runnable action, String label, String hint, boolean active, boolean enabled) {
 	}
 
 	private final Screen parent;
@@ -31,14 +35,19 @@ public final class OverlayScreenLogic {
 	private int width;
 	private int height;
 
-	private boolean signInModalOpen = false;
-	private int modalX, modalY, modalW, modalH;
-	private int modalRenderW, modalRenderH;
-	private boolean browserMouseDown = false;
+	private EditorPanel panel;
+	private final List<Control> controls = new ArrayList<>();
+	private WebEngine.Status shownStatus;
+	private ShortsBrowserController.Gate shownGate;
+	private boolean shownSignedIn;
+	private boolean shownBlocked;
+	private boolean shownChecking;
+	private int shownPercent;
+	private long confirmUntilMs = 0L;
 
-	private int panelX, panelY, panelW, panelH, footerTextY;
-	private final List<ClickArea> buttons = new ArrayList<>();
-	private boolean lastSignedInState = false;
+	private Rect notice;
+	private final List<Control> noticeControls = new ArrayList<>();
+	private List<String> noticeLines = List.of();
 
 	public OverlayScreenLogic(Screen parent, ShortsBrowserController controller, LunarHudRenderer hudRenderer) {
 		this.parent = parent;
@@ -51,336 +60,300 @@ public final class OverlayScreenLogic {
 		this.font = font;
 		this.width = width;
 		this.height = height;
-		lastSignedInState = controller.state().signedIn();
-
-		if (signInModalOpen) {
-			layoutSignInModal();
-		} else {
-			DoomscrollingConfig cfg = controller.config();
-			controller.setSurfaceMode(ShortsBrowserController.SurfaceMode.HUD, cfg.qualityPreset.width(), cfg.qualityPreset.height());
-		}
-		rebuildControls();
+		hudRenderer.resetInteraction();
+		rebuild();
 	}
 
-	private void openSignInModal() {
-		signInModalOpen = true;
-		browserMouseDown = false;
-		layoutSignInModal();
-		controller.openSignInPage();
-		rebuildControls();
-	}
-
-	private void closeSignInModal(boolean returnToShorts) {
-		signInModalOpen = false;
-		browserMouseDown = false;
-		if (returnToShorts) {
-			controller.openShortsFeed();
-		}
+	private void rebuild() {
 		DoomscrollingConfig cfg = controller.config();
-		controller.setSurfaceMode(ShortsBrowserController.SurfaceMode.HUD, cfg.qualityPreset.width(), cfg.qualityPreset.height());
-		rebuildControls();
-	}
+		shownStatus = controller.engine().status();
+		shownGate = controller.gate();
+		shownSignedIn = controller.state().signedIn();
+		shownBlocked = hudRenderer.privateMode().blocked();
+		shownChecking = PrivateMode.checking();
+		shownPercent = percent();
+		controls.clear();
+		panel = EditorPanel.compute(width, height, ROWS, cfg.posX >= 0.45f);
 
-	private void layoutSignInModal() {
-		int headerH = 24;
-		int maxW = Math.max(220, width - 32);
-		int maxH = Math.max(180, height - 32 - headerH);
-		modalW = Math.min(380, maxW);
-		modalH = Math.min(420, maxH);
-		modalX = (width - modalW) / 2;
-		modalY = (height - (modalH + headerH)) / 2 + headerH;
-
-		float scale = minecraft != null
-				? Math.max(1.0f, Math.min(1.5f, (float) minecraft.getWindow().getGuiScale()))
-				: 1.0f;
-		if (modalW * scale > 760) scale = 760.0f / modalW;
-		if (modalH * scale > 800) scale = 800.0f / modalH;
-		modalRenderW = Math.max(360, Math.round(modalW * scale));
-		modalRenderH = Math.max(260, Math.round(modalH * scale));
-		controller.setSurfaceMode(ShortsBrowserController.SurfaceMode.SIGN_IN, modalRenderW, modalRenderH);
-	}
-
-	private void rebuildControls() {
-		buttons.clear();
-
-		if (signInModalOpen) {
-			int barY = modalY - 22;
-			buttons.add(new ClickArea(modalX + 2, barY, 54, 18, () -> closeSignInModal(true), "<- Back", false));
-			buttons.add(new ClickArea(modalX + modalW - 44, barY, 42, 18, controller::reloadPage, "Reload", false));
-			return;
+		controls.add(new Control(panel.closeButton(), this::onClose, "x", null, false, true));
+		int row = 0;
+		FeedPlatform[] platforms = FeedPlatform.values();
+		for (int i = 0; i < platforms.length; i++) {
+			FeedPlatform platform = platforms[i];
+			add(panel.cell(row, i, platforms.length), platform.shortName(), "Watch " + platform.displayName(),
+					cfg.activePlatform() == platform, () -> {
+						confirmUntilMs = 0L;
+						controller.setPlatform(platform);
+					});
 		}
 
-		DoomscrollingConfig cfg = controller.config();
-		DoomscrollingConfig.FeedPlatform activePlatform = cfg.platform != null
-				? cfg.platform
-				: DoomscrollingConfig.FeedPlatform.YOUTUBE_SHORTS;
-		ShortsState st = controller.state();
-		boolean compact = height < 260;
-		int btnH = compact ? 16 : 20;
-		int gap = compact ? 3 : 5;
-		boolean showSignInBtn = !st.signedIn();
+		row++;
+		addAccountRow(row);
 
-		panelW = Math.min(204, Math.max(182, width / 2 - 24));
-		int rows = showSignInBtn ? 7 : 6;
-		int buttonsBlockH = rows * btnH + (rows - 1) * gap + (showSignInBtn ? 1 : 0);
-		int footerBandH = compact ? 18 : 22;
-		panelH = 23 + buttonsBlockH + footerBandH;
-
-		boolean hudOnRight = cfg.posX >= 0.45f;
-		panelX = hudOnRight ? 12 : Math.max(12, width - panelW - 12);
-		panelY = Math.max(8, (height - panelH) / 2);
-		if (panelY + panelH > height - 6) {
-			panelY = Math.max(6, height - panelH - 6);
-		}
-		int buttonsBottomY = panelY + 23 + buttonsBlockH;
-		footerTextY = buttonsBottomY + (footerBandH - font.lineHeight) / 2 + 1;
-
-		buttons.add(new ClickArea(panelX + panelW - 21, panelY + 4, 16, 14, this::onClose, "x", false));
-
-		int ix = panelX + 8;
-		int iw = panelW - 16;
-		int halfW = (iw - 4) / 2;
-		int y = panelY + 23;
-
-		buttons.add(new ClickArea(ix, y, halfW, btnH, () -> {
-			controller.setPlatform(DoomscrollingConfig.FeedPlatform.YOUTUBE_SHORTS);
-			rebuildControls();
-		}, "YouTube", activePlatform == DoomscrollingConfig.FeedPlatform.YOUTUBE_SHORTS));
-
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
-			controller.setPlatform(DoomscrollingConfig.FeedPlatform.INSTAGRAM_REELS);
-			rebuildControls();
-		}, "Instagram", activePlatform == DoomscrollingConfig.FeedPlatform.INSTAGRAM_REELS));
-		y += btnH + gap;
-
-		if (showSignInBtn) {
-			buttons.add(new ClickArea(ix, y, iw, btnH, this::openSignInModal, "Sign in to " + activePlatform.shortName(), true));
-			y += btnH + gap + 1;
-		}
-
-		buttons.add(new ClickArea(ix, y, halfW, btnH, () -> {
+		row++;
+		add(panel.cell(row, 0, 2), "Auto: " + onOff(cfg.autoScroll), "Next video when one ends", cfg.autoScroll, () -> {
 			cfg.autoScroll = !cfg.autoScroll;
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "Auto: " + (cfg.autoScroll ? "ON" : "OFF"), cfg.autoScroll));
-
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
+		});
+		add(panel.cell(row, 1, 2), "Delay: " + cfg.autoScrollDelayMs + "ms", "Pause before the next video", false, () -> {
 			cfg.autoScrollDelayMs = cfg.nextAutoScrollDelayMs();
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "Delay: " + cfg.autoScrollDelayMs + "ms", false));
-		y += btnH + gap;
+		});
 
-		buttons.add(new ClickArea(ix, y, halfW, btnH, () -> {
+		row++;
+		add(panel.cell(row, 0, 2), "View: " + cfg.layoutModeDisplayName(), "Full video or mini player", false, () -> {
 			cfg.layoutMode = cfg.layoutMode.next();
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "View: " + cfg.layoutModeDisplayName(), false));
-
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
+		});
+		add(panel.cell(row, 1, 2), cfg.accentTheme.displayName(), "Accent color", true, () -> {
 			cfg.accentTheme = cfg.accentTheme.next();
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, cfg.accentTheme.displayName(), true));
-		y += btnH + gap;
+		});
 
-		buttons.add(new ClickArea(ix, y, halfW, btnH, () -> {
+		row++;
+		add(panel.cell(row, 0, 2), "Res: " + cfg.qualityPreset.displayName(), "Video resolution", false, () -> {
 			cfg.qualityPreset = cfg.qualityPreset.next();
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "Res: " + cfg.qualityPreset.displayName(), false));
-
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
+		});
+		add(panel.cell(row, 1, 2), "FPS: " + cfg.browserFps, "Video frame rate", false, () -> {
 			cfg.browserFps = cfg.nextFpsCap();
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "FPS: " + cfg.browserFps, false));
-		y += btnH + gap;
+		});
 
-		buttons.add(new ClickArea(ix, y, halfW, btnH, () -> {
+		row++;
+		add(panel.cell(row, 0, 2), "Sleep: " + onOff(cfg.pauseWhenHidden), "Pause while hidden or tabbed out", cfg.pauseWhenHidden, () -> {
 			cfg.pauseWhenHidden = !cfg.pauseWhenHidden;
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "Sleep: " + (cfg.pauseWhenHidden ? "ON" : "OFF"), cfg.pauseWhenHidden));
+		});
+		add(panel.cell(row, 1, 2), "HUD: " + onOff(cfg.hudVisible), "Show the video in game", cfg.hudVisible, controller::toggleHudVisible);
 
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
-			controller.toggleHudVisible();
-			rebuildControls();
-		}, "HUD: " + (cfg.hudVisible ? "ON" : "OFF"), cfg.hudVisible));
-		y += btnH + gap;
+		row++;
+		boolean supported = PrivateMode.isSupported();
+		if (supported || cfg.hideFromCapture) {
+			add(panel.cell(row, 0, 1), "Hide from capture: " + onOff(cfg.hideFromCapture), "Only you see it, recordings do not",
+					cfg.hideFromCapture, controller::toggleHideFromCapture);
+		} else {
+			controls.add(new Control(panel.cell(row, 0, 1), () -> { },
+					shownChecking ? "Hide from capture..." : "Hide from capture: Windows only",
+					shownChecking ? null : "Needs Windows 10 2004 or newer", false, false));
+		}
 
-		buttons.add(new ClickArea(ix, y, halfW, btnH, controller::openShortsFeed, "Refresh", false));
-		buttons.add(new ClickArea(ix + halfW + 4, y, iw - halfW - 4, btnH, () -> {
+		row++;
+		add(panel.cell(row, 0, 2), "Refresh", "Load the feed again", false, controller::openShortsFeed);
+		add(panel.cell(row, 1, 2), "Reset Layout", "Default size and position", false, () -> {
 			cfg.resetPosition();
-			cfg.hudWidth = 144;
 			controller.applySettingsChanged();
-			rebuildControls();
-		}, "Reset Layout", false));
+		});
+
+		if (shownBlocked) {
+			buildNotice();
+		}
+	}
+
+	private void addAccountRow(int row) {
+		FeedPlatform platform = controller.config().activePlatform();
+		Rect cell = panel.cell(row, 0, 1);
+		switch (shownStatus) {
+			case NO_BROWSER -> {
+				if (controller.config().browserPath.isEmpty()) {
+					add(panel.cell(row, 0, 2), "Download one", "Chrome for Testing, about 170 MB", true, controller::findBrowser);
+					add(panel.cell(row, 1, 2), "Look again", controller.engine().statusDetail(), false, controller::startBrowser);
+				} else {
+					add(cell, "Look for the browser again", "Fix browserPath in the config", true, controller::findBrowser);
+				}
+			}
+			case INSTALLING -> controls.add(new Control(cell, () -> { }, "Downloading: " + shownPercent + "%", null, false, false));
+			case FAILED -> add(cell, "Start the browser again", controller.engine().statusDetail(), true,
+					controller::startBrowser);
+			case SIGN_IN -> add(cell, "Done signing in", "Closes the sign-in window", true,
+					() -> controller.engine().finishSignIn());
+			case STARTING, STOPPED -> controls.add(new Control(cell, () -> { }, "Starting the browser...", null, false, false));
+			case READY -> {
+				boolean confirming = LunarDraw.nowMs() < confirmUntilMs;
+				if (confirming) {
+					add(cell, "Window is NOT hidden. Open?", "The sign-in window shows in recordings", true, this::openAccount);
+				} else {
+					boolean gated = shownGate == ShortsBrowserController.Gate.LOGIN;
+					String label = !shownSignedIn ? LunarHudRenderer.signInLabel(platform)
+							: gated ? "Verify with " + platform.shortName() : platform.shortName() + " account";
+					add(cell, label, "Opens a normal browser window", !shownSignedIn || gated, this::openAccount);
+				}
+			}
+		}
+	}
+
+	private void openAccount() {
+		long now = LunarDraw.nowMs();
+		if (controller.config().hideFromCapture && now >= confirmUntilMs) {
+			confirmUntilMs = now + CONFIRM_MS;
+			return;
+		}
+		confirmUntilMs = 0L;
+		controller.openAccountWindow();
+	}
+
+	private void add(Rect area, String label, String hint, boolean active, Runnable action) {
+		controls.add(new Control(area, action, label, hint, active, true));
+	}
+
+	/** Shown in the game itself when the private overlay does not work: nothing else may be drawn there. */
+	private void buildNotice() {
+		noticeControls.clear();
+		String reason = hudRenderer.privateMode().failure();
+		int w = Math.min(width - 12, 250);
+		noticeLines = CommentsLayout.wrap("Hide from capture does not work: " + (reason == null ? "" : reason)
+				+ ". The HUD stays hidden until you decide.", w - 20, font::width);
+		int h = 24 + Math.min(noticeLines.size(), 5) * 10 + 30;
+		notice = new Rect((width - w) / 2, Math.max(4, (height - h) / 2), w, h);
+		int by = notice.y() + h - 26;
+		int bw = (w - 28) / 3;
+		noticeControls.add(new Control(new Rect(notice.x() + 8, by, bw, 18), () -> hudRenderer.privateMode().retry(), "Try again", null, true, true));
+		noticeControls.add(new Control(new Rect(notice.x() + 14 + bw, by, bw, 18), controller::toggleHideFromCapture, "Turn it off", null, false, true));
+		noticeControls.add(new Control(new Rect(notice.x() + 20 + bw * 2, by, bw, 18), this::onClose, "Close", null, false, true));
+	}
+
+	private static String onOff(boolean on) {
+		return on ? "ON" : "OFF";
+	}
+
+	private int percent() {
+		return Math.round(Math.max(0.0f, Math.min(1.0f, controller.engine().installProgress())) * 100.0f);
 	}
 
 	public void tick() {
-		ShortsState st = controller.state();
-		if (signInModalOpen && st.signedIn()) {
-			closeSignInModal(!st.onShortsPage());
-			return;
+		boolean confirmExpired = confirmUntilMs > 0L && LunarDraw.nowMs() >= confirmUntilMs;
+		if (confirmExpired) {
+			confirmUntilMs = 0L;
 		}
-		if (st.signedIn() != lastSignedInState) {
-			lastSignedInState = st.signedIn();
-			rebuildControls();
+		if (confirmExpired
+				|| controller.engine().status() != shownStatus
+				|| controller.gate() != shownGate
+				|| controller.state().signedIn() != shownSignedIn
+				|| hudRenderer.privateMode().blocked() != shownBlocked
+				|| PrivateMode.checking() != shownChecking
+				|| (shownStatus == WebEngine.Status.INSTALLING && percent() != shownPercent)) {
+			rebuild();
 		}
 	}
 
 	public void onClose() {
 		hudRenderer.resetInteraction();
-		if (signInModalOpen) {
-			closeSignInModal(true);
-			return;
-		}
-		controller.returnToHudMode();
 		if (minecraft != null) {
 			McPlatform.get().setScreen(minecraft, parent);
 		}
 	}
 
 	public void renderBackground(UiCanvas g) {
-		g.fill(0, 0, width, height, signInModalOpen ? 0xBB080808 : 0x48080808);
+		if (!hudRenderer.privateMode().enabled()) {
+			g.fill(0, 0, width, height, 0x48080808);
+		}
 	}
 
-	public void render(UiCanvas g, int mouseX, int mouseY) {
-		int accent = controller.config().accentTheme.argb();
-		DoomscrollingConfig.FeedPlatform activePlatform = controller.config().platform != null
-				? controller.config().platform
-				: DoomscrollingConfig.FeedPlatform.YOUTUBE_SHORTS;
-
-		if (signInModalOpen) {
-			int headerH = 24;
-			LunarDraw.drawGlassCard(g, modalX - 2, modalY - headerH, modalW + 4, modalH + headerH + 2, 0xF20F0F0F, false);
-			g.drawCenteredText(font, "Sign in to " + activePlatform.shortName(), modalX + modalW / 2, modalY - 17, LunarDraw.COLOR_TEXT_PRIMARY);
-			blitSignInBrowser(g, modalX, modalY, modalW, modalH, accent, activePlatform);
-		} else {
-			if (controller.config().hudVisible) {
-				hudRenderer.renderCard(g, font, width, height, mouseX, mouseY, true, true, true);
+	public void render(UiCanvas game, int mouseX, int mouseY) {
+		PrivateMode privateMode = hudRenderer.privateMode();
+		UiCanvas g = privateMode.begin(game);
+		if (g == null) {
+			if (privateMode.blocked() && shownBlocked) {
+				renderNotice(game, mouseX, mouseY);
 			}
-
-			LunarDraw.drawGlassCard(g, panelX, panelY, panelW, panelH, LunarDraw.COLOR_YT_BLACK, false);
-			g.drawText(font, "Doomscroll", panelX + 8, panelY + 7, LunarDraw.COLOR_TEXT_PRIMARY, false);
-			g.drawCenteredText(font, "Drag to move • Edges to resize", panelX + panelW / 2, footerTextY, LunarDraw.COLOR_TEXT_MUTED);
+			hudRenderer.keepCursor(game);
+			return;
 		}
+		boolean overPanel = panel.contains(mouseX, mouseY) && !hudRenderer.isDraggingOrResizing();
+		if (controller.config().hudVisible) {
+			hudRenderer.drawCard(g, game, font, width, height,
+					overPanel ? -1000 : mouseX, overPanel ? -1000 : mouseY, true, true, true);
+		}
+		renderPanel(g, mouseX, mouseY, overPanel);
+		privateMode.end();
+	}
 
-		for (ClickArea btn : buttons) {
-			LunarDraw.drawLunarButton(g, font, btn.x, btn.y, btn.w, btn.h, btn.label, btn.contains(mouseX, mouseY), btn.active, accent);
+	private void renderPanel(UiCanvas g, int mouseX, int mouseY, boolean overPanel) {
+		int accent = controller.config().accentTheme.argb();
+		LunarDraw.drawGlassCard(g, panel.x(), panel.y(), panel.w(), panel.h(), 0xFA0F0F0F);
+		g.drawText(font, "Doomscroll", panel.x() + 8, panel.y() + (panel.headerH() - font.lineHeight) / 2 + 1, LunarDraw.COLOR_TEXT_PRIMARY, false);
+
+		String hint = DEFAULT_HINT;
+		for (int i = 0; i < controls.size(); i++) {
+			Control c = controls.get(i);
+			boolean hovered = overPanel && c.area.contains(mouseX, mouseY);
+			LunarDraw.drawLunarButton(g, font, c.area.x(), c.area.y(), c.area.w(), c.area.h(), c.label, hovered, c.active, c.enabled, accent);
+			if (hovered && c.hint != null && !c.hint.isEmpty()) {
+				hint = c.hint;
+			}
+		}
+		if (panel.footerH() > 0) {
+			g.drawCenteredText(font, LunarDraw.fit(font, hint, panel.w() - 12), panel.x() + panel.w() / 2,
+					panel.footerTextY(font.lineHeight), LunarDraw.COLOR_TEXT_MUTED);
 		}
 	}
 
-	private void blitSignInBrowser(UiCanvas g, int x, int y, int w, int h, int accent, DoomscrollingConfig.FeedPlatform platform) {
-		g.fill(x, y, x + w, y + h, 0xFF0F0F0F);
-		Object tex = controller.getTextureIdentifier();
-		if (tex != null && controller.isBrowserTextureReady()) {
-			g.blitTexture(tex, x, y, w, h);
-		} else {
-			String provider = platform == DoomscrollingConfig.FeedPlatform.INSTAGRAM_REELS ? "Instagram" : "Google";
-			g.drawCenteredText(font, "Loading " + provider + " Sign-In...", x + w / 2, y + h / 2 - 6, LunarDraw.COLOR_TEXT_SECONDARY);
-			LunarDraw.drawIndeterminateBar(g, x + w / 2 - 44, y + h / 2 + 8, 88, 3, accent);
+	private void renderNotice(UiCanvas g, int mouseX, int mouseY) {
+		LunarDraw.drawGlassCard(g, notice.x(), notice.y(), notice.w(), notice.h(), 0xF4181818);
+		g.drawText(font, "Doomscroll", notice.x() + 8, notice.y() + 8, LunarDraw.COLOR_TEXT_PRIMARY, false);
+		int y = notice.y() + 22;
+		for (int i = 0; i < Math.min(noticeLines.size(), 5); i++) {
+			g.drawText(font, noticeLines.get(i), notice.x() + 8, y, LunarDraw.COLOR_TEXT_SECONDARY, false);
+			y += 10;
 		}
-	}
-
-	private boolean isInSignInModal(double mx, double my) {
-		return signInModalOpen && mx >= modalX && my >= modalY && mx < modalX + modalW && my < modalY + modalH;
-	}
-
-	private int toModalX(double mx) {
-		return Math.round((float) ((mx - modalX) / Math.max(1, modalW) * modalRenderW));
-	}
-
-	private int toModalY(double my) {
-		return Math.round((float) ((my - modalY) / Math.max(1, modalH) * modalRenderH));
+		for (int i = 0; i < noticeControls.size(); i++) {
+			Control c = noticeControls.get(i);
+			LunarDraw.drawLunarButton(g, font, c.area.x(), c.area.y(), c.area.w(), c.area.h(), c.label,
+					c.area.contains(mouseX, mouseY), c.active, true, 0xFFD4D4D4);
+		}
 	}
 
 	public boolean mouseClicked(double mx, double my, int button) {
+		if (panel == null) {
+			return false;
+		}
+		boolean blocked = hudRenderer.privateMode().blocked();
+		if (blocked && !shownBlocked) {
+			rebuild();
+		}
+		if (!blocked && !panel.contains(mx, my)) {
+			return hudRenderer.handleMouseClick(mx, my, button, width, height, false, true);
+		}
 		if (button == InputConstants.MOUSE_BUTTON_LEFT) {
-			for (ClickArea btn : buttons) {
-				if (btn.contains(mx, my)) {
-					btn.action.run();
-					return true;
+			for (Control c : List.copyOf(blocked ? noticeControls : controls)) {
+				if (c.enabled && c.area.contains(mx, my)) {
+					c.action.run();
+					rebuild();
+					break;
 				}
 			}
 		}
-
-		if (signInModalOpen) {
-			if (isInSignInModal(mx, my) && controller.browser() != null) {
-				RinkuBrowser b = controller.browser();
-				b.setFocus(true);
-				browserMouseDown = true;
-				b.sendMousePress(toModalX(mx), toModalY(my), button);
-				return true;
-			}
-			return false;
-		}
-
-		return hudRenderer.handleMouseClick(mx, my, button, width, height, false, true);
+		return true;
 	}
 
 	public boolean mouseReleased(double mx, double my, int button) {
-		if (browserMouseDown && controller.browser() != null) {
-			browserMouseDown = false;
-			int bx = Math.max(0, Math.min(modalRenderW, toModalX(mx)));
-			int by = Math.max(0, Math.min(modalRenderH, toModalY(my)));
-			controller.browser().sendMouseRelease(bx, by, button);
-			return true;
+		if (button != InputConstants.MOUSE_BUTTON_LEFT || !hudRenderer.handleMouseRelease()) {
+			return false;
 		}
-		if (hudRenderer.handleMouseRelease()) {
-			rebuildControls();
-			return true;
-		}
-		return false;
+		rebuild();
+		return true;
 	}
 
 	public void mouseMoved(double mx, double my) {
-		if (isInSignInModal(mx, my) && controller.browser() != null) {
-			controller.browser().sendMouseMove(toModalX(mx), toModalY(my));
+		if (panel != null && !panel.contains(mx, my)) {
+			hudRenderer.handleMouseMove(mx, my, width, height);
 		}
 	}
 
 	public boolean mouseDragged(double mx, double my) {
-		if (signInModalOpen && isInSignInModal(mx, my) && controller.browser() != null) {
-			controller.browser().sendMouseMove(toModalX(mx), toModalY(my));
-			return true;
-		}
-		return !signInModalOpen && hudRenderer.handleMouseDrag(mx, my, width, height);
+		return hudRenderer.handleMouseDrag(mx, my, width, height);
 	}
 
 	public boolean mouseScrolled(double mx, double my, double scrollY) {
-		if (isInSignInModal(mx, my) && controller.browser() != null) {
-			controller.browser().sendMouseWheel(toModalX(mx), toModalY(my), scrollY, 0);
+		if (panel != null && panel.contains(mx, my)) {
 			return true;
 		}
-		return !signInModalOpen && hudRenderer.handleMouseScroll(mx, my, scrollY, width, height);
+		return hudRenderer.handleMouseScroll(mx, my, scrollY, width, height);
 	}
 
 	public boolean keyPressed(int key, int scancode, int modifiers, Object rawEvent) {
 		if (key == InputConstants.KEY_ESCAPE) {
 			onClose();
-			return true;
-		}
-		if (signInModalOpen && controller.browser() != null) {
-			controller.browser().setFocus(true);
-			McPlatform.get().sendKeyPress(controller.browser(), key, scancode, modifiers, rawEvent);
-			return true;
-		}
-		return false;
-	}
-
-	public boolean keyReleased(int key, int scancode, int modifiers, Object rawEvent) {
-		if (signInModalOpen && controller.browser() != null) {
-			McPlatform.get().sendKeyRelease(controller.browser(), key, scancode, modifiers, rawEvent);
-			return true;
-		}
-		return false;
-	}
-
-	public boolean charTyped(char ch) {
-		if (signInModalOpen && controller.browser() != null && ch != 0) {
-			controller.browser().sendKeyTyped(ch, 0);
 			return true;
 		}
 		return false;

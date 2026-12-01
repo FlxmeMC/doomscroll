@@ -25,7 +25,14 @@ public interface UiCanvas {
 
 	void disableScissor();
 
+	/** Removes scissors that are still enabled because drawing was cut short. */
+	default void clearScissors() {
+	}
+
 	void blitTexture(Object textureId, int x, int y, int w, int h);
+
+	/** Like blitTexture, at a position between pixels. */
+	void blitTextureAt(Object textureId, int x, float y, int w, int h);
 
 	void blitCenteredScaled(Object textureId, float cx, float cy, float size, int argbTint);
 

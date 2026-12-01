@@ -12,23 +12,31 @@ repositories {
 dependencies {
     implementation 'com.google.code.gson:gson:2.11.0'
     implementation 'org.slf4j:slf4j-api:2.0.16'
+    implementation 'net.java.dev.jna:jna:5.14.0'
+    implementation 'net.java.dev.jna:jna-platform:5.14.0'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// Only the Minecraft free classes are compiled and unit tested here, the version projects compile everything.
 sourceSets {
     main {
         java {
-            include 'dev/doomscrolling/browser/CommentsState.java'
+            include 'dev/doomscrolling/web/**'
+            include 'dev/doomscrolling/overlay/**'
+            exclude 'dev/doomscrolling/overlay/RecordingCanvas.java'
+            include 'dev/doomscrolling/browser/BridgeMessages.java'
+            include 'dev/doomscrolling/browser/BridgeScripts.java'
             include 'dev/doomscrolling/browser/ShortsState.java'
-            include 'dev/doomscrolling/browser/InstagramReelsBridge.java'
-            include 'dev/doomscrolling/browser/YouTubeShortsBridge.java'
-            include 'dev/doomscrolling/config/DoomscrollingConfig.java'
+            include 'dev/doomscrolling/browser/UserPause.java'
+            include 'dev/doomscrolling/config/**'
+            include 'dev/doomscrolling/platform/HookGuard.java'
+            include 'dev/doomscrolling/platform/KeyPress.java'
             include 'dev/doomscrolling/ui/CommentsLayout.java'
             include 'dev/doomscrolling/ui/HudBounds.java'
         }
         resources {
-            setSrcDirs([])
+            include 'assets/**'
         }
     }
 }
@@ -46,6 +54,8 @@ tasks.withType(JavaCompile).configureEach {
 
 test {
     useJUnitPlatform()
+    maxHeapSize = '1g'
+    maxParallelForks = 1
 }
 
 def versionProjects = [
@@ -62,7 +72,7 @@ tasks.register('collectJars', Copy) {
     versionProjects.each { path ->
         def sub = project(path)
         from(sub.layout.buildDirectory.dir('libs')) {
-            include '*.jar'
+            include "${project.archives_base_name}-${project.mod_version}+*.jar"
             exclude '*-sources.jar'
             exclude '*-dev.jar'
         }

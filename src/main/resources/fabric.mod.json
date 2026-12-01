@@ -3,7 +3,7 @@
   "id": "doomscrolling",
   "version": "${version}",
   "name": "Doomscroll",
-  "description": "Watch YouTube Shorts and Instagram Reels right inside Minecraft. Drag, resize, and scroll without leaving the game.",
+  "description": "Watch YouTube Shorts, Instagram Reels and TikTok right inside Minecraft. Drag, resize, and scroll without leaving the game.",
   "authors": [
     "xFlxme"
   ],
@@ -27,8 +27,7 @@
     "fabricloader": ">=${loader_version}",
     "minecraft": "${minecraft_range}",
     "java": ">=${java_version}",
-    "fabric-api": "*",
-    "rinku": ">=3.0.0"
+    "fabric-api": "*"
   },
   "suggests": {
     "modmenu": "*"

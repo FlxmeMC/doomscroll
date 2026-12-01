@@ -1,8 +1,8 @@
 package dev.doomscrolling.platform;
 
-import de.keksuccino.rinku.RinkuBrowser;
 import dev.doomscrolling.browser.ShortsBrowserController;
 import dev.doomscrolling.ui.LunarHudRenderer;
+import dev.doomscrolling.web.FrameSource;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
@@ -14,7 +14,25 @@ public interface McPlatform {
 
 	Object registerArgbTexture(String name, int width, int height, int[] argbPixels);
 
-	Object getBrowserTexture(RinkuBrowser browser);
+	VideoTexture createVideoTexture(String name);
+
+	/** ARGB pixels of a texture made by {@link #registerArgbTexture}, or null. Do not modify. */
+	default int[] texturePixels(Object id) {
+		return TextureRegistry.pixels(id);
+	}
+
+	default int textureWidth(Object id) {
+		return TextureRegistry.width(id);
+	}
+
+	default int textureHeight(Object id) {
+		return TextureRegistry.height(id);
+	}
+
+	/** Last frame source uploaded into a texture made by {@link #createVideoTexture}, or null. */
+	default FrameSource textureFrames(Object id) {
+		return TextureRegistry.frames(id);
+	}
 
 	Screen currentScreen(Minecraft mc);
 
@@ -22,9 +40,8 @@ public interface McPlatform {
 
 	boolean isOverlayScreen(Screen screen);
 
-	void sendKeyPress(RinkuBrowser browser, int key, int scancode, int modifiers, Object rawEvent);
-
-	void sendKeyRelease(RinkuBrowser browser, int key, int scancode, int modifiers, Object rawEvent);
+	/** The vanilla HUD is switched off (F1). The HUD hook and the chat card are skipped meanwhile. */
+	boolean isHudHidden(Minecraft mc);
 
 	Screen createOverlayScreen(Screen parent, ShortsBrowserController controller, LunarHudRenderer hudRenderer);
 

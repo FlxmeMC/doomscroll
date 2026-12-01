@@ -17,6 +17,7 @@ final class Mc1211Canvas implements UiCanvas {
 	private static CursorKind appliedCursor = CursorKind.DEFAULT;
 
 	private final GuiGraphics g;
+	private int scissors;
 
 	Mc1211Canvas(GuiGraphics g) {
 		this.g = g;
@@ -39,17 +40,30 @@ final class Mc1211Canvas implements UiCanvas {
 
 	@Override
 	public void drawText(Font font, String text, int x, int y, int argb, boolean shadow) {
+		// Vanilla draws nearly transparent text fully opaque.
+		if (argb >>> 26 == 0) return;
 		g.drawString(font, text, x, y, argb, shadow);
 	}
 
 	@Override
 	public void enableScissor(int x1, int y1, int x2, int y2) {
 		g.enableScissor(x1, y1, x2, y2);
+		scissors++;
 	}
 
 	@Override
 	public void disableScissor() {
-		g.disableScissor();
+		if (scissors > 0) {
+			scissors--;
+			g.disableScissor();
+		}
+	}
+
+	@Override
+	public void clearScissors() {
+		while (scissors > 0) {
+			disableScissor();
+		}
 	}
 
 	@Override
@@ -59,6 +73,14 @@ final class Mc1211Canvas implements UiCanvas {
 			RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
 			g.blit(id, x, y, 0.0f, 0.0f, w, h, w, h);
 		}
+	}
+
+	@Override
+	public void blitTextureAt(Object textureId, int x, float y, int w, int h) {
+		g.pose().pushPose();
+		g.pose().translate(0.0f, y, 0.0f);
+		blitTexture(textureId, x, 0, w, h);
+		g.pose().popPose();
 	}
 
 	@Override

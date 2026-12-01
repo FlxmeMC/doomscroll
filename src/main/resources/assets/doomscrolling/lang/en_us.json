@@ -9,7 +9,10 @@
   "key.doomscrolling.toggle_mute": "Toggle Mute",
   "key.doomscrolling.open_overlay": "Open Editor & Settings",
   "key.doomscrolling.cycle_layout": "Toggle Feed / Mini Mode",
-  "key.doomscrolling.switch_platform": "Switch Platform (Shorts / Reels)",
+  "key.doomscrolling.switch_platform": "Switch Platform (Shorts / Reels / TikTok)",
   "key.doomscrolling.toggle_comments": "Show / Hide Comments",
+  "key.doomscrolling.scroll_comments_down": "Scroll Comments Down",
+  "key.doomscrolling.scroll_comments_up": "Scroll Comments Up",
+  "key.doomscrolling.toggle_hide_from_capture": "Toggle Hide From Capture",
   "screen.doomscrolling.title": "Doomscroll"
 }

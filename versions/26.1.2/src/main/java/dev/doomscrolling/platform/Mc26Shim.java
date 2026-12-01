@@ -2,7 +2,6 @@ package dev.doomscrolling.platform;
 
 import com.mojang.blaze3d.platform.cursor.CursorType;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
-import de.keksuccino.rinku.RinkuBrowser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -24,16 +23,12 @@ final class Mc26Shim {
 		mc.setScreen(screen);
 	}
 
+	static boolean isHudHidden(Minecraft mc) {
+		return mc.options.hideGui;
+	}
+
 	static int scancode(KeyEvent event) {
 		return event.scancode();
-	}
-
-	static void sendKeyPress(RinkuBrowser browser, int key, int scancode, int modifiers, Object rawEvent) {
-		browser.sendKeyPress(key, scancode, modifiers);
-	}
-
-	static void sendKeyRelease(RinkuBrowser browser, int key, int scancode, int modifiers, Object rawEvent) {
-		browser.sendKeyRelease(key, scancode, modifiers);
 	}
 
 	static CursorType resizeNwseCursor() {
