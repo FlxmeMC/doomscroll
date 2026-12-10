@@ -3,18 +3,17 @@ package dev.doomscrolling.platform;
 import dev.doomscrolling.browser.ShortsBrowserController;
 import dev.doomscrolling.ui.LunarHudRenderer;
 import dev.doomscrolling.ui.OverlayScreenLogic;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import org.jetbrains.annotations.NotNull;
 
-final class DoomscrollingScreen extends Screen {
+/** Everything about the editor screen except drawing, whose signatures changed in Minecraft 26.4. */
+abstract class BaseDoomscrollingScreen extends Screen {
 
-	private final GuardedEditor editor;
+	protected final GuardedEditor editor;
 
-	DoomscrollingScreen(Screen parent, ShortsBrowserController controller, LunarHudRenderer hudRenderer) {
+	BaseDoomscrollingScreen(Screen parent, ShortsBrowserController controller, LunarHudRenderer hudRenderer) {
 		super(Component.translatable("screen.doomscrolling.title"));
 		this.editor = new GuardedEditor(
 				new OverlayScreenLogic(parent, controller, hudRenderer), hudRenderer::resetInteraction);
@@ -47,17 +46,6 @@ final class DoomscrollingScreen extends Screen {
 	@Override
 	public void onClose() {
 		if (!editor.close()) super.onClose();
-	}
-
-	@Override
-	public void extractBackground(@NotNull GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-		editor.renderBackground(new Mc26Canvas(g));
-	}
-
-	@Override
-	public void extractRenderState(@NotNull GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(g, mouseX, mouseY, partialTick);
-		editor.render(new Mc26Canvas(g), mouseX, mouseY);
 	}
 
 	@Override

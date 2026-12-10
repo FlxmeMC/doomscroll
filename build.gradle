@@ -59,6 +59,7 @@ test {
 }
 
 def versionProjects = [
+    ':versions:26.4',
     ':versions:26.3',
     ':versions:26.2',
     ':versions:26.1.2',

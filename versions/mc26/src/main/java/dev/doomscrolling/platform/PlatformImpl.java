@@ -7,15 +7,12 @@ import dev.doomscrolling.ui.LunarHudRenderer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenMouseEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 
 final class PlatformImpl implements McPlatform {
@@ -35,8 +32,7 @@ final class PlatformImpl implements McPlatform {
 			}
 		}
 		Identifier id = Identifier.fromNamespaceAndPath(DoomscrollingClient.MOD_ID, name);
-		DynamicTexture tex = new DynamicTexture(() -> "doomscrolling_" + name, image);
-		Minecraft.getInstance().getTextureManager().register(id, tex);
+		Mc26Compat.registerTexture(id, "doomscrolling_" + name, image);
 		TextureRegistry.putPixels(id, width, height, argbPixels);
 		return id;
 	}
@@ -80,11 +76,9 @@ final class PlatformImpl implements McPlatform {
 				KeyMappingHelper.registerKeyMapping(new KeyMapping(translationKey, keyCode, category))
 		);
 
-		// Not addLast: the last layer (subtitles) is deferred and then drawn on top of open screens.
-		HudElementRegistry.attachElementAfter(
-				VanillaHudElements.PLAYER_LIST,
+		Mc26Compat.registerHud(
 				Identifier.fromNamespaceAndPath(DoomscrollingClient.MOD_ID, "shorts_hud"),
-				(guiGraphics, deltaTracker) -> hooks.renderHud(new Mc26Canvas(guiGraphics))
+				guiGraphics -> hooks.renderHud(new Mc26Canvas(guiGraphics))
 		);
 
 		ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
@@ -93,7 +87,7 @@ final class PlatformImpl implements McPlatform {
 			}
 			hooks.resetInteraction();
 
-			ScreenEvents.afterExtract(screen).register((scr, guiGraphics, mouseX, mouseY, tickDelta) ->
+			Mc26Compat.afterExtract(screen, (scr, guiGraphics, mouseX, mouseY) ->
 					hooks.chatRender(new Mc26Canvas(guiGraphics), client.font, scr, mouseX, mouseY)
 			);
 

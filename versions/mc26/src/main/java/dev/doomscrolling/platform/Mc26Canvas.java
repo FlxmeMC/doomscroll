@@ -3,7 +3,6 @@ package dev.doomscrolling.platform;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 final class Mc26Canvas implements UiCanvas {
@@ -64,7 +63,7 @@ final class Mc26Canvas implements UiCanvas {
 	@Override
 	public void blitTexture(Object textureId, int x, int y, int w, int h) {
 		if (textureId instanceof Identifier id) {
-			g.blit(RenderPipelines.GUI_TEXTURED, id, x, y, 0.0f, 0.0f, w, h, w, h);
+			Mc26Compat.blit(g, id, x, y, w, h, -1);
 		}
 	}
 
@@ -84,7 +83,7 @@ final class Mc26Canvas implements UiCanvas {
 		g.pose().pushMatrix();
 		g.pose().translate(cx, cy);
 		g.pose().scale(scale, scale);
-		g.blit(RenderPipelines.GUI_TEXTURED, id, -base / 2, -base / 2, 0.0f, 0.0f, base, base, base, base, argbTint);
+		Mc26Compat.blit(g, id, -base / 2, -base / 2, base, base, argbTint);
 		g.pose().popMatrix();
 	}
 

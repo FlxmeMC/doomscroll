@@ -21,7 +21,7 @@ Press `]` in game to open the editor, or `\` to show/hide the HUD.
 
 ## Requirements
 
-- Minecraft 1.21, 1.21.1, 1.21.11, 26.1.x, 26.2.x or 26.3.x, with the matching jar.
+- Minecraft 1.21, 1.21.1, 1.21.11, 26.1.x, 26.2.x, 26.3.x or 26.4.x, with the matching jar.
 - Fabric Loader and [Fabric API](https://modrinth.com/mod/fabric-api). No other mods are needed.
 - Windows. macOS and Linux are supported in code but untested.
 - A Chromium based browser on your PC: Chrome, Edge, Brave, Vivaldi, Opera or Chromium. Doomscroll runs it in the background with its own profile and never touches your normal one.
